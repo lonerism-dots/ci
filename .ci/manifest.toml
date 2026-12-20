@@ -14,7 +14,12 @@ paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", ".cargo/**"]
 description = "Check GitHub workflows"
 # #Hack actionlint 1.7.12 lacks the reusable-workflow identity properties.
 command = '''
-actionlint -ignore 'property "workflow_(repository|sha)" is not defined in object type'
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    lint=(go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12)
+else
+    lint=(actionlint)
+fi
+"${lint[@]}" -ignore 'property "workflow_(repository|sha)" is not defined in object type'
 '''
 paths = [".github/workflows/**", ".github/actions/**"]
 

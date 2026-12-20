@@ -79,11 +79,6 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
 
-      - name: Install actionlint
-        run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
       - name: Run target
         working-directory: ci
         env:
