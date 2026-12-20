@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: "1.99.0"
+
+jobs:
+  plan:
+    name: Select targets
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+      has_targets: ${{ steps.targets.outputs.has_targets }}
+    steps:
+      - name: Checkout CI
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Checkout component
+        if: github.event.repository.name != 'ci'
+        uses: actions/checkout@v7
+        with:
+          path: ${{ github.event.repository.name }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install 1.99.0 --profile minimal
+
+      - name: Select targets
+        id: targets
+        working-directory: ci
+        env:
+          REPOSITORY: ${{ github.event.repository.name }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+              matrix="$(cargo ci -Qd --base HEAD^1 --json "$REPOSITORY")"
+          else
+              matrix="$(cargo ci -Q --json "$REPOSITORY")"
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "has_targets=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
+
+  run:
+    name: ${{ matrix.target }} (${{ matrix.operation }})
+    needs: plan
+    if: needs.plan.outputs.has_targets == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout CI
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: ci
+          persist-credentials: false
+
+      - name: Checkout component
+        if: github.event.repository.name != 'ci'
+        uses: actions/checkout@v7
+        with:
+          path: ${{ github.event.repository.name }}
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
+
+      - name: Install actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Run target
+        working-directory: ci
+        env:
+          OPERATION: ${{ matrix.operation }}
+          TARGET: ${{ matrix.target }}
+        run: cargo ci "$OPERATION" -v "$TARGET"
+
+  result:
+    name: CI result
+    needs: [plan, run]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Verify the results
+        env:
+          PLAN: ${{ needs.plan.result }}
+          HAS_TARGETS: ${{ needs.plan.outputs.has_targets }}
+          RUN: ${{ needs.run.result }}
+        run: |
+          if [[ "$PLAN" != success ]]; then
+              echo "::error::Selecting targets failed."
+              exit 1
+          fi
+          if [[ "$HAS_TARGETS/$RUN" != true/success && "$HAS_TARGETS/$RUN" != false/skipped ]]; then
+              echo "::error::The selected targets did not succeed."
+              exit 1
+          fi

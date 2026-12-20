@@ -1,0 +1,33 @@
+version = 1
+
+[checks.format]
+description = "Check Rust formatting"
+command = "cargo fmt --all -- --check"
+paths = ["**/*.rs", "Cargo.toml"]
+
+[checks.rust]
+description = "Check Rust code"
+command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", ".cargo/**"]
+
+[checks.workflows]
+description = "Check GitHub workflows"
+# #Hack actionlint 1.7.12 lacks the reusable-workflow identity properties.
+command = '''
+actionlint -ignore 'property "workflow_(repository|sha)" is not defined in object type'
+'''
+paths = [".github/workflows/**", ".github/actions/**"]
+
+[tests.rust]
+description = "Run Rust tests"
+command = 'cargo test --locked -- "$@"'
+filter = true
+paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", "config.toml", ".cargo/**"]
+
+[builds.ci]
+description = "Build the CI tool"
+command = "cargo build --locked"
+paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", ".cargo/**"]
+
+[builds.ci.profiles.release]
+command = "cargo build --locked --release"

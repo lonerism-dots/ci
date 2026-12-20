@@ -1,0 +1,9 @@
+repositories = [
+    "lonerism",
+    "shell",
+    "cli",
+    "dotfiles",
+    "extensions",
+    "packages",
+    "ci",
+]
