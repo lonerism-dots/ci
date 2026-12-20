@@ -56,7 +56,7 @@ version = 1
 [checks.qml]
 description = "Check QML code"
 command = "./.ci/checks/qml"
-paths = ["shell/**/*.qml", "shell/plugin/**"]
+paths = ["qml/**/*.qml", "plugin/**"]
 
 [tests.rust]
 command = 'cargo test --workspace --locked -- "$@"'
@@ -83,6 +83,8 @@ A command succeeds when it exits with status zero. CI shows the result and elaps
 ## On GitHub
 
 A component calls the reusable workflow in `.github/workflows/ci.yml` at a chosen revision of this repository. It checks out that revision and the component separately, selects targets from the manifest, and runs them as individual jobs. Pushes run all targets. Pull requests select targets by changed files. The CI result job reports whether the selected targets succeeded.
+
+If the component needs a different environment, pass the `dockerfile` input with a path relative to its repository. Each target job builds an image using the Dockerfile's directory as the build context and runs CI in the image with both checkouts mounted. The image must provide Rust, Cargo, Bash, Git and the tools required by the component's targets. With no `dockerfile` input, targets run on the GitHub-hosted runner.
 
 ## License
 

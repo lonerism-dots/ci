@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      dockerfile:
+        description: Dockerfile relative to the component repository
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -77,14 +82,30 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
+        if: inputs.dockerfile == ''
         run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
 
       - name: Run target
+        if: inputs.dockerfile == ''
         working-directory: ci
         env:
           OPERATION: ${{ matrix.operation }}
           TARGET: ${{ matrix.target }}
         run: cargo ci "$OPERATION" -v "$TARGET"
+
+      - name: Run target in component environment
+        if: inputs.dockerfile != ''
+        env:
+          REPOSITORY: ${{ github.event.repository.name }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          OPERATION: ${{ matrix.operation }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          file="$REPOSITORY/$DOCKERFILE"
+          docker build --file "$file" --tag component-ci "$(dirname "$file")"
+          docker run --rm --volume "$GITHUB_WORKSPACE:/workspace" \
+              --workdir /workspace/ci --env GITHUB_ACTIONS=true \
+              component-ci cargo ci "$OPERATION" -v "$TARGET"
 
   result:
     name: CI result
