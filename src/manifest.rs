@@ -54,7 +54,11 @@ fn path_rules(paths: &[String]) -> Result<Vec<PathRule>, String> {
                 Some(pattern) => (false, pattern),
                 None => (true, pattern.as_str()),
             };
-            if pattern.is_empty() || pattern.starts_with('/') {
+            let pattern = pattern.trim_start_matches("./");
+            if pattern.is_empty()
+                || pattern.starts_with('/')
+                || pattern.split('/').any(|part| matches!(part, "." | ".."))
+            {
                 return Err(format!("invalid relative path pattern {pattern:?}"));
             }
             let matcher = GlobBuilder::new(pattern)
@@ -80,6 +84,12 @@ impl Manifest {
                 path.display(),
                 manifest.version
             ));
+        }
+        if Operation::runnable()
+            .into_iter()
+            .all(|operation| manifest.targets(operation).is_empty())
+        {
+            return Err(format!("{}: manifest contains no targets", path.display()));
         }
         for operation in Operation::runnable() {
             for (name, target) in manifest.targets(operation) {

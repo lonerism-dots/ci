@@ -48,7 +48,7 @@ CI also has its own manifest. You can run `cargo ci -C ci/` and `cargo ci -T ci/
 
 ## Manifest
 
-A repository makes itself available to CI with `.ci/manifest.toml`, and its name must be listed in `config.toml` in the CI repository.
+A repository makes itself available to CI with a regular file at `.ci/manifest.toml`, and its name must be listed in `config.toml` in the CI repository.
 
 ```toml
 version = 1
@@ -69,12 +69,12 @@ command = "./.ci/build-plugin"
 command = "./.ci/build-plugin --release"
 ```
 
-The `checks`, `tests` and `builds` tables are optional. Each target has a required `command`, run in the repository's root through Bash in strict mode. Use a multiline TOML string when a command takes more than one line.
+The `checks`, `tests` and `builds` tables are optional, but the manifest must define at least one target. Each target has a required `command`, run in the repository's root through Bash in strict mode. Use a multiline TOML string when a command takes more than one line.
 
 The optional fields are:
 
 - `description` appears when you query the target.
-- `paths` determines when the target runs with `--changed`. Patterns are relative to the repository. A later pattern beginning with `!` excludes matching files. Without `paths`, the target always runs. Changes under `.ci/` select every target.
+- `paths` determines when the target runs with `--changed`. Patterns are relative to the repository, with an optional leading `./`. A later pattern beginning with `!` excludes matching files. Without `paths`, the target always runs. Changes under `.ci/` select every target.
 - `filter` enables test filtering. CI passes the filter as the first positional argument.
 - `profiles` defines alternative commands for a build. Select one with `cargo ci -Bp release shell/plugin`.
 

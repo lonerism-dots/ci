@@ -18,7 +18,7 @@ impl Workspace {
         ));
         fs::create_dir(&root).expect("create test workspace");
         let fixture = Self { root };
-        fixture.repository("ci", "version = 1\n");
+        fixture.repository("ci", "version = 1\n[checks.format]\ncommand = \"true\"\n");
         fixture.write(
             "ci/config.toml",
             "repositories = [\"ci\", \"shell\", \"dotfiles\", \"missing\"]\n",
@@ -126,7 +126,10 @@ fn usage_and_operation_help() {
 #[test]
 fn discovery_requires_a_git_root_and_manifest_in_an_allowed_directory() {
     let workspace = Workspace::new();
-    workspace.repository("shell", "version = 1");
+    workspace.repository(
+        "shell",
+        "version = 1\n[checks.format]\ncommand = \"true\"\n",
+    );
     workspace.repository("unlisted", "version = 1");
     workspace.write("dotfiles/.ci/manifest.toml", "version = 1");
     workspace.repository("missing", "version = 1");
@@ -301,4 +304,85 @@ fn changed_mode_includes_new_repositories_without_commits() {
     let result = workspace.run(&["-Qd", "--json", "shell"]);
     assert!(result.status.success(), "{}", stderr(&result));
     assert!(stdout(&result).contains("shell/format"));
+}
+
+#[test]
+fn empty_manifests_are_rejected() {
+    let workspace = Workspace::new();
+    workspace.repository("shell", "version = 1\n");
+    let result = workspace.run(&["-Q", "--json", "shell"]);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(stderr(&result).contains("manifest contains no targets"));
+    assert!(stdout(&result).is_empty());
+}
+
+#[test]
+fn manifest_symlinks_are_rejected() {
+    let workspace = Workspace::new();
+    workspace.repository(
+        "shell",
+        "version = 1\n[checks.format]\ncommand = \"true\"\n",
+    );
+    let manifest = workspace.root.join("shell/.ci/manifest.toml");
+    fs::rename(&manifest, workspace.root.join("shell/manifest.toml")).unwrap();
+    std::os::unix::fs::symlink("../manifest.toml", &manifest).unwrap();
+    let result = workspace.run(&["-Qd", "--json", "shell"]);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(stderr(&result).contains("must be a regular file"));
+}
+
+#[test]
+fn relative_path_patterns_support_a_leading_dot() {
+    let workspace = Workspace::new();
+    workspace.repository(
+        "shell",
+        r#"
+version = 1
+[checks.qml]
+command = "true"
+paths = ["./src/**", "!./src/generated/**"]
+"#,
+    );
+    workspace.write("shell/src/generated/skip", "initial");
+    workspace.commit("shell");
+    workspace.write("shell/src/generated/skip", "edited");
+    let skipped = workspace.run(&["-Qd", "--json", "shell"]);
+    assert!(skipped.status.success());
+    assert_eq!(stdout(&skipped), "{\"include\":[]}\n");
+    workspace.write("shell/src/new.qml", "untracked");
+    let selected = workspace.run(&["-Qd", "--json", "shell"]);
+    assert!(selected.status.success());
+    assert!(stdout(&selected).contains("shell/qml"));
+
+    workspace.write(
+        "shell/.ci/manifest.toml",
+        "version = 1\n[checks.qml]\ncommand = \"true\"\npaths = [\"../src/**\"]\n",
+    );
+    let invalid = workspace.run(&["-Q", "--json", "shell"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(stderr(&invalid).contains("invalid relative path pattern"));
+}
+
+#[test]
+fn discovery_and_targets_ignore_foreign_git_environment() {
+    let workspace = Workspace::new();
+    workspace.repository(
+        "shell",
+        r#"
+version = 1
+[checks.git]
+command = 'test "$(git rev-parse --show-toplevel)" = "$PWD"'
+"#,
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lonerism-ci"));
+    clean_git(&mut command);
+    let result = command
+        .current_dir(workspace.root.join("ci"))
+        .env("GIT_DIR", workspace.root.join("ci/.git"))
+        .env("GIT_WORK_TREE", workspace.root.join("ci"))
+        .args(["-C", "shell/git"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", stderr(&result));
+    assert!(stdout(&result).contains("shell/git"));
 }

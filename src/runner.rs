@@ -1,5 +1,5 @@
 use std::io::{self, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::cli::{Operation, Options};
@@ -12,9 +12,8 @@ struct Run {
 }
 
 fn execute(target: &Selected<'_>, options: &Options) -> Result<Run, String> {
-    let mut command = Command::new("bash");
+    let mut command = target.repository.command("bash");
     command
-        .current_dir(&target.repository.root)
         .args(["-euo", "pipefail", "-c", &target.command, "ci"])
         .args(options.filter.as_deref())
         .stdin(Stdio::null());
