@@ -262,18 +262,15 @@ command = "echo successful"
 #[test]
 fn invalid_manifests_fail_before_execution() {
     let workspace = Workspace::new();
-    workspace.repository("shell", "version = 2\n[checks.bad]\ncommand = \"true\"\n");
-    assert!(!workspace.run(&["-C", "shell/"]).status.success());
-    workspace.write(
-        "shell/.ci/manifest.toml",
-        "version = 1\n[checks.bad]\ncommand = \"true\"\npaths = [\"[\"]\n",
+    workspace.repository(
+        "shell",
+        "version = 1\n[checks.bad]\ncommand = \"touch ran\"\nunknown = true\n",
     );
-    assert!(!workspace.run(&["-C", "shell/"]).status.success());
-    workspace.write(
-        "shell/.ci/manifest.toml",
-        "version = 1\n[checks.bad]\ncommand = \"true\"\nunknown = true\n",
-    );
-    assert!(!workspace.run(&["-C", "shell/"]).status.success());
+    let result = workspace.run(&["-C", "shell/"]);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(stderr(&result).contains("unknown field"));
+    assert!(!workspace.root.join("shell/ran").exists());
+    assert!(!stdout(&result).contains(":: Running"));
 }
 
 #[test]
@@ -353,14 +350,6 @@ paths = ["./src/**", "!./src/generated/**"]
     let selected = workspace.run(&["-Qd", "--json", "shell"]);
     assert!(selected.status.success());
     assert!(stdout(&selected).contains("shell/qml"));
-
-    workspace.write(
-        "shell/.ci/manifest.toml",
-        "version = 1\n[checks.qml]\ncommand = \"true\"\npaths = [\"../src/**\"]\n",
-    );
-    let invalid = workspace.run(&["-Q", "--json", "shell"]);
-    assert_eq!(invalid.status.code(), Some(1));
-    assert!(stderr(&invalid).contains("invalid relative path pattern"));
 }
 
 #[test]

@@ -183,3 +183,6 @@ pub fn help(operation: Option<Operation>) {
         println!("use 'cargo ci <operation> -h' for operation options");
     }
 }
+
+#[cfg(test)]
+mod tests;
