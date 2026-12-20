@@ -1,4 +1,6 @@
-use std::io::{self, Read, Write};
+use std::fs::File;
+use std::io::{self, Write};
+use std::os::unix::fs::FileExt;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -8,7 +10,35 @@ use crate::selection::Selected;
 
 struct Run {
     success: bool,
-    log: Vec<u8>,
+    log: Option<CapturedLog>,
+}
+
+struct CapturedLog {
+    file: File,
+    length: u64,
+}
+
+impl CapturedLog {
+    fn print(&self) -> io::Result<()> {
+        let mut buffer = [0; 8192];
+        let mut offset = 0;
+        let mut last = None;
+        let mut stderr = io::stderr().lock();
+        while offset < self.length {
+            let remaining = (self.length - offset).min(buffer.len() as u64) as usize;
+            let count = self.file.read_at(&mut buffer[..remaining], offset)?;
+            if count == 0 {
+                break;
+            }
+            stderr.write_all(&buffer[..count])?;
+            offset += count as u64;
+            last = Some(buffer[count - 1]);
+        }
+        if last.is_some_and(|byte| byte != b'\n') {
+            stderr.write_all(b"\n")?;
+        }
+        stderr.flush()
+    }
 }
 
 fn execute(target: &Selected<'_>, options: &Options) -> Result<Run, String> {
@@ -25,27 +55,28 @@ fn execute(target: &Selected<'_>, options: &Options) -> Result<Run, String> {
             .map_err(|error| format!("cannot execute {}: {error}", target.qualified()))?;
         return Ok(Run {
             success: status.success(),
-            log: Vec::new(),
+            log: None,
         });
     }
 
-    let (mut reader, writer) = io::pipe().map_err(|error| error.to_string())?;
+    let file =
+        tempfile::tempfile().map_err(|error| format!("cannot create command log: {error}"))?;
     command
-        .stdout(writer.try_clone().map_err(|error| error.to_string())?)
-        .stderr(writer);
-    let mut child = command
-        .spawn()
+        .stdout(file.try_clone().map_err(|error| error.to_string())?)
+        .stderr(file.try_clone().map_err(|error| error.to_string())?);
+    let status = command
+        .status()
         .map_err(|error| format!("cannot execute {}: {error}", target.qualified()))?;
-    // The parent must release both writes before reading to EOF.
     drop(command);
-    let mut log = Vec::new();
-    let read = reader.read_to_end(&mut log);
-    let status = child.wait().map_err(|error| error.to_string())?;
-    read.map_err(|error| error.to_string())?;
-    Ok(Run {
-        success: status.success(),
-        log,
-    })
+    let success = status.success();
+    // Background children may keep writing after the target has exited.
+    let log = if success {
+        None
+    } else {
+        let length = file.metadata().map_err(|error| error.to_string())?.len();
+        Some(CapturedLog { file, length })
+    };
+    Ok(Run { success, log })
 }
 
 pub fn run(operation: Operation, targets: &[Selected<'_>], options: &Options) -> bool {
@@ -102,17 +133,15 @@ pub fn run(operation: Operation, targets: &[Selected<'_>], options: &Options) ->
             return false;
         }
         match result {
-            Ok(run) if !run.success && !run.log.is_empty() => {
-                if let Err(error) = io::stderr().write_all(&run.log) {
+            Ok(run) => {
+                if let Some(log) = run.log
+                    && let Err(error) = log.print()
+                {
                     eprintln!("error: cannot write log: {error}");
                     return false;
                 }
-                if !run.log.ends_with(b"\n") {
-                    eprintln!();
-                }
             }
             Err(error) => eprintln!("error: {error}"),
-            _ => {}
         }
         outcomes.push(Outcome {
             name,

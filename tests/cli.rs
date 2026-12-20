@@ -386,3 +386,41 @@ command = 'test "$(git rev-parse --show-toplevel)" = "$PWD"'
     assert!(result.status.success(), "{}", stderr(&result));
     assert!(stdout(&result).contains("shell/git"));
 }
+
+#[test]
+fn failed_command_does_not_wait_for_background_output() {
+    let workspace = Workspace::new();
+    workspace.repository(
+        "shell",
+        r#"
+version = 1
+[checks.background]
+command = '''
+(sleep 2; echo late) &
+echo early
+exit 1
+'''
+"#,
+    );
+    let result = workspace.run(&["-C", "shell/background"]);
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(stderr(&result), "early\n");
+}
+
+#[test]
+fn failure_output_is_preserved_across_buffer_boundaries() {
+    let workspace = Workspace::new();
+    workspace.repository(
+        "shell",
+        r#"
+version = 1
+[checks.large-log]
+command = 'printf "%20000s" x; exit 1'
+"#,
+    );
+    let result = workspace.run(&["-C", "shell/large-log"]);
+    assert_eq!(result.status.code(), Some(1));
+    let log = stderr(&result);
+    assert_eq!(log.len(), 20_001);
+    assert!(log.ends_with("x\n"));
+}
