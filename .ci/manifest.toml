@@ -4,12 +4,24 @@ version = 1
 description = "Check Rust formatting"
 workflow = "format"
 command = "cargo fmt --all -- --check"
-paths = ["**/*.rs", "Cargo.toml"]
+paths = [
+    "**/*.rs",
+    "Cargo.toml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/format.yml",
+]
 
 [checks.rust]
 description = "Check Rust code"
 command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
-paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", ".cargo/**"]
+paths = [
+    "**/*.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    ".cargo/**",
+    ".github/workflows/ci.yml",
+    ".github/workflows/lint.yml",
+]
 
 [checks.workflows]
 description = "Check GitHub workflows"
@@ -28,12 +40,27 @@ paths = [".github/workflows/**", ".github/actions/**"]
 description = "Run Rust tests"
 command = 'cargo test --locked -- "$@"'
 filter = true
-paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", "config.toml", ".cargo/**"]
+paths = [
+    "**/*.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "config.toml",
+    ".cargo/**",
+    ".github/workflows/ci.yml",
+    ".github/workflows/test.yml",
+]
 
 [builds.ci]
 description = "Build the CI tool"
 command = "cargo build --locked"
-paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", ".cargo/**"]
+paths = [
+    "**/*.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    ".cargo/**",
+    ".github/workflows/ci.yml",
+    ".github/workflows/build.yml",
+]
 
 [builds.ci.profiles.release]
 command = "cargo build --locked --release"
