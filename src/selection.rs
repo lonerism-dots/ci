@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::cli::{Operation, Options};
-use crate::manifest::{Manifest, Target};
+use crate::manifest::{Manifest, Target, Workflow};
 use crate::repo::Repository;
 
 pub struct Selected<'a> {
@@ -12,6 +12,7 @@ pub struct Selected<'a> {
     pub name: String,
     pub command: String,
     pub description: Option<String>,
+    pub workflow: Workflow,
     pub profiles: Vec<String>,
     pub filter: bool,
 }
@@ -60,6 +61,7 @@ fn selected<'a>(
         name: name.into(),
         command,
         description: target.description.clone(),
+        workflow: target.workflow(operation),
         profiles: target.profiles.keys().cloned().collect(),
         filter: target.filter,
     })
@@ -135,6 +137,8 @@ pub fn select<'a>(
 struct MatrixEntry {
     operation: String,
     target: String,
+    name: String,
+    workflow: Workflow,
 }
 
 #[derive(Serialize)]
@@ -178,6 +182,11 @@ pub fn query(
                 matrix.include.push(MatrixEntry {
                     operation: format!("--{}", item.operation.names().1),
                     target: item.qualified(),
+                    name: item
+                        .description
+                        .filter(|description| !description.trim().is_empty())
+                        .unwrap_or(item.name),
+                    workflow: item.workflow,
                 });
             } else {
                 print!("  {}", item.qualified());

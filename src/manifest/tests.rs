@@ -28,6 +28,12 @@ fn unknown_fields_are_rejected() {
 }
 
 #[test]
+fn unknown_workflows_are_rejected() {
+    let manifest = load("version = 1\n[checks.bad]\ncommand = \"true\"\nworkflow = \"unknown\"\n");
+    assert!(manifest.err().unwrap().contains("unknown variant"));
+}
+
+#[test]
 fn invalid_globs_are_rejected() {
     let manifest = load("version = 1\n[checks.bad]\ncommand = \"true\"\npaths = [\"[\"]\n");
     assert!(manifest.err().unwrap().contains("invalid path pattern"));

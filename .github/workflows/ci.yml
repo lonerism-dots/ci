@@ -3,6 +3,10 @@ name: CI
 on:
   workflow_call:
     inputs:
+      workflow:
+        description: Workflow group to run (all, format, lint, test or build)
+        type: string
+        default: all
       dockerfile:
         description: Dockerfile relative to the component repository
         type: string
@@ -48,17 +52,26 @@ jobs:
         env:
           REPOSITORY: ${{ github.event.repository.name }}
           EVENT: ${{ github.event_name }}
+          WORKFLOW: ${{ inputs.workflow }}
         run: |
+          case "$WORKFLOW" in
+              all|format|lint|test|build) ;;
+              *) echo "::error::Unknown workflow group: $WORKFLOW"; exit 1 ;;
+          esac
           if [[ "$EVENT" == pull_request ]]; then
               matrix="$(cargo ci -Qd --base HEAD^1 --json "$REPOSITORY")"
           else
               matrix="$(cargo ci -Q --json "$REPOSITORY")"
           fi
+          matrix="$(jq -c --arg workflow "$WORKFLOW" '
+              .include |= map(select(.workflow != "local" and
+                  ($workflow == "all" or .workflow == $workflow)))
+          ' <<< "$matrix")"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "has_targets=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
 
   run:
-    name: ${{ matrix.target }} (${{ matrix.operation }})
+    name: ${{ matrix.name }}
     needs: plan
     if: needs.plan.outputs.has_targets == 'true'
     runs-on: ubuntu-latest

@@ -73,7 +73,8 @@ The `checks`, `tests` and `builds` tables are optional, but the manifest must de
 
 The optional fields are:
 
-- `description` appears when you query the target.
+- `description` appears when you query the target and names its job on GitHub. Otherwise, the job uses the target name.
+- `workflow` assigns a target to `format`, `lint`, `test` or `build` on GitHub. By default, checks belong to `lint`, tests to `test` and builds to `build`. Set `workflow = "local"` for targets used only by local commands.
 - `paths` determines when the target runs with `--changed`. Patterns are relative to the repository, with an optional leading `./`. A later pattern beginning with `!` excludes matching files. Without `paths`, the target always runs. Changes under `.ci/` select every target.
 - `filter` enables test filtering. CI passes the filter as the first positional argument.
 - `profiles` defines alternative commands for a build. Select one with `cargo ci -Bp release shell/plugin`.
@@ -82,7 +83,9 @@ A command succeeds when it exits with status zero. Checks and tests show the res
 
 ## On GitHub
 
-A component calls the reusable workflow in `.github/workflows/ci.yml` at a chosen revision of this repository. It checks out that revision and the component separately, selects targets from the manifest, and runs them as individual jobs. Pushes run all targets. Pull requests select targets by changed files. The CI result job reports whether the selected targets succeeded.
+A component calls the reusable workflow in `.github/workflows/ci.yml` at a chosen revision of this repository. Pass the `workflow` input to select one group of targets for a workflow such as Build or Test. The default `all` selects every group available on GitHub. The reusable workflow checks out the CI revision and the component separately, selects targets from the manifest, and runs them as individual jobs. Pushes run the whole selected group. Pull requests select targets by changed files. The CI result job reports whether the selected targets succeeded.
+
+Give each caller job a unique name so that its CI result can be required separately, for example `Build / CI result` and `Test / CI result`.
 
 If the component needs a different environment, pass the `dockerfile` input with a path relative to its repository. Each target job builds an image using the Dockerfile's directory as the build context and runs CI in the image with both checkouts mounted. The image must provide Rust, Cargo, Bash, Git and the tools required by the component's targets. With no `dockerfile` input, targets run on the GitHub-hosted runner.
 

@@ -1,0 +1,16 @@
+name: Check formatting
+
+on:
+  push:
+    branches: [master, "release/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: Format
+    uses: ./.github/workflows/ci.yml
+    with:
+      workflow: format

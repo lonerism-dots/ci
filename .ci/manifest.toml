@@ -2,6 +2,7 @@ version = 1
 
 [checks.format]
 description = "Check Rust formatting"
+workflow = "format"
 command = "cargo fmt --all -- --check"
 paths = ["**/*.rs", "Cargo.toml"]
 

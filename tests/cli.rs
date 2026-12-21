@@ -143,6 +143,71 @@ fn discovery_requires_a_git_root_and_manifest_in_an_allowed_directory() {
 }
 
 #[test]
+fn query_matrix_names_and_groups_targets_for_github() {
+    let workspace = Workspace::new();
+    workspace.repository(
+        "shell",
+        r#"
+version = 1
+[checks.format]
+description = "Check formatting"
+command = "true"
+workflow = "format"
+paths = ["src/**"]
+[checks.resources]
+description = "Verify resources"
+command = "true"
+workflow = "build"
+paths = ["assets/**"]
+[checks.source]
+command = "true"
+paths = ["src/**"]
+[tests.unit]
+description = "Run unit tests"
+command = "true"
+paths = ["src/**"]
+[builds.app]
+description = "Build application"
+command = "true"
+paths = ["src/**"]
+[builds.preview]
+command = "true"
+workflow = "local"
+paths = ["assets/**"]
+"#,
+    );
+    let result = workspace.run(&["-Q", "--json", "shell"]);
+    assert!(result.status.success(), "{}", stderr(&result));
+    let matrix: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        matrix,
+        serde_json::json!({"include": [
+            {"operation": "--check", "target": "shell/format", "name": "Check formatting", "workflow": "format"},
+            {"operation": "--check", "target": "shell/resources", "name": "Verify resources", "workflow": "build"},
+            {"operation": "--check", "target": "shell/source", "name": "source", "workflow": "lint"},
+            {"operation": "--test", "target": "shell/unit", "name": "Run unit tests", "workflow": "test"},
+            {"operation": "--build", "target": "shell/app", "name": "Build application", "workflow": "build"},
+            {"operation": "--build", "target": "shell/preview", "name": "preview", "workflow": "local"}
+        ]})
+    );
+    assert!(workspace.run(&["-B", "shell/preview"]).status.success());
+
+    workspace.commit("shell");
+    workspace.write("shell/assets/resource.txt", "updated resource");
+    workspace.commit("shell");
+    let result = workspace.run(&["-Qd", "--base", "HEAD^1", "--json", "shell"]);
+    assert!(result.status.success(), "{}", stderr(&result));
+    let changed: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        changed["include"],
+        serde_json::json!([
+            {"operation": "--check", "target": "shell/resources", "name": "Verify resources", "workflow": "build"},
+            {"operation": "--build", "target": "shell/preview", "name": "preview", "workflow": "local"}
+        ])
+    );
+}
+
+#[test]
 fn changed_paths_select_uncommitted_and_deleted_files() {
     let workspace = Workspace::new();
     workspace.repository(

@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use globset::{GlobBuilder, GlobMatcher};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::cli::Operation;
 
@@ -24,11 +24,22 @@ pub struct Manifest {
 pub struct Target {
     pub command: String,
     pub description: Option<String>,
+    workflow: Option<Workflow>,
     paths: Option<Vec<String>>,
     #[serde(default)]
     pub filter: bool,
     #[serde(default)]
     pub profiles: BTreeMap<String, Profile>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Workflow {
+    Format,
+    Lint,
+    Test,
+    Build,
+    Local,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +123,15 @@ impl Manifest {
 }
 
 impl Target {
+    pub fn workflow(&self, operation: Operation) -> Workflow {
+        self.workflow.unwrap_or(match operation {
+            Operation::Check => Workflow::Lint,
+            Operation::Test => Workflow::Test,
+            Operation::Build => Workflow::Build,
+            Operation::Query => unreachable!("query has no workflow"),
+        })
+    }
+
     fn validate(&self, operation: Operation, name: &str) -> Result<(), String> {
         if name.is_empty()
             || name.contains('/')
