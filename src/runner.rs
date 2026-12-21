@@ -50,6 +50,11 @@ fn execute(target: &Selected<'_>, options: &Options) -> Result<Run, String> {
 
     if options.verbose {
         println!("{}", target.command);
+        io::stdout()
+            .flush()
+            .map_err(|error| format!("cannot write command: {error}"))?;
+    }
+    if target.operation == Operation::Build || options.verbose {
         let status = command
             .status()
             .map_err(|error| format!("cannot execute {}: {error}", target.qualified()))?;
@@ -92,12 +97,22 @@ pub fn run(operation: Operation, targets: &[Selected<'_>], options: &Options) ->
         .max()
         .unwrap_or(0);
     let mut outcomes = Vec::with_capacity(targets.len());
-    let category = if targets.len() == 1 {
-        operation.names().1
+    let building = operation == Operation::Build;
+    if building {
+        let category = if targets.len() == 1 {
+            "target"
+        } else {
+            "targets"
+        };
+        println!(":: Building {} {category}...", targets.len());
     } else {
-        operation.plural()
-    };
-    println!(":: Running {} {category}...", targets.len());
+        let category = if targets.len() == 1 {
+            operation.names().1
+        } else {
+            operation.plural()
+        };
+        println!(":: Running {} {category}...", targets.len());
+    }
     for (index, target) in targets.iter().enumerate() {
         let name = target.qualified();
         if outcomes
@@ -112,9 +127,13 @@ pub fn run(operation: Operation, targets: &[Selected<'_>], options: &Options) ->
             });
             continue;
         }
-        print!("({}/{}) {name:<width$}  ", index + 1, targets.len());
-        if options.verbose {
-            println!();
+        if building {
+            println!("({}/{}) {name}", index + 1, targets.len());
+        } else {
+            print!("({}/{}) {name:<width$}  ", index + 1, targets.len());
+            if options.verbose {
+                println!();
+            }
         }
         if let Err(error) = io::stdout().flush() {
             eprintln!("error: cannot write progress: {error}");
@@ -127,10 +146,12 @@ pub fn run(operation: Operation, targets: &[Selected<'_>], options: &Options) ->
         } else {
             Status::Failed
         };
-        println!("{}", status.label());
-        if let Err(error) = io::stdout().flush() {
-            eprintln!("error: cannot write result: {error}");
-            return false;
+        if !building {
+            println!("{}", status.label());
+            if let Err(error) = io::stdout().flush() {
+                eprintln!("error: cannot write result: {error}");
+                return false;
+            }
         }
         match result {
             Ok(run) => {
@@ -150,7 +171,9 @@ pub fn run(operation: Operation, targets: &[Selected<'_>], options: &Options) ->
         });
     }
 
-    output::summary(&outcomes, start.elapsed());
+    if !building {
+        output::summary(&outcomes, start.elapsed());
+    }
     outcomes
         .iter()
         .all(|result| result.status == Status::Passed)

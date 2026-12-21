@@ -168,7 +168,11 @@ pub fn help(operation: Option<Operation>) {
                     _ => {}
                 }
                 println!("  -k, --keep-going     continue after a failure");
-                println!("  -v, --verbose        show command output");
+                if operation == Operation::Build {
+                    println!("  -v, --verbose        show the build command");
+                } else {
+                    println!("  -v, --verbose        show command output");
+                }
             }
         }
         println!("  -h, --help           show this help");

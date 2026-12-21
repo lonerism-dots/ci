@@ -231,6 +231,76 @@ command = "echo format"
 }
 
 #[test]
+fn builds_stream_output_without_a_check_summary() {
+    let workspace = Workspace::new();
+    workspace.repository(
+        "shell",
+        r#"
+version = 1
+[builds.plugin]
+command = 'echo built plugin; echo compiler output >&2'
+[builds.plugin.profiles.release]
+command = 'echo built release plugin'
+[builds.shaders]
+command = 'echo built shaders'
+"#,
+    );
+
+    let build = workspace.run(&["-B", "shell/plugin"]);
+    assert!(build.status.success());
+    assert_eq!(
+        stdout(&build),
+        ":: Building 1 target...\n(1/1) shell/plugin\nbuilt plugin\n"
+    );
+    assert_eq!(stderr(&build), "compiler output\n");
+
+    let build = workspace.run(&["-Bp", "release", "shell/plugin"]);
+    assert!(build.status.success());
+    assert_eq!(
+        stdout(&build),
+        ":: Building 1 target...\n(1/1) shell/plugin\nbuilt release plugin\n"
+    );
+
+    let build = workspace.run(&["-B", "shell/plugin", "shell/shaders"]);
+    assert!(build.status.success());
+    assert_eq!(
+        stdout(&build),
+        ":: Building 2 targets...\n(1/2) shell/plugin\nbuilt plugin\n(2/2) shell/shaders\nbuilt shaders\n"
+    );
+}
+
+#[test]
+fn failed_builds_stop_unless_keep_going_is_requested() {
+    let workspace = Workspace::new();
+    workspace.repository(
+        "shell",
+        r#"
+version = 1
+[builds.fail]
+command = 'echo failure >&2; exit 1'
+[builds.next]
+command = 'echo built next'
+"#,
+    );
+
+    let stopped = workspace.run(&["-B", "shell/"]);
+    assert_eq!(stopped.status.code(), Some(1));
+    assert_eq!(
+        stdout(&stopped),
+        ":: Building 2 targets...\n(1/2) shell/fail\n"
+    );
+    assert_eq!(stderr(&stopped), "failure\n");
+
+    let continued = workspace.run(&["-Bk", "shell/"]);
+    assert_eq!(continued.status.code(), Some(1));
+    assert_eq!(
+        stdout(&continued),
+        ":: Building 2 targets...\n(1/2) shell/fail\n(2/2) shell/next\nbuilt next\n"
+    );
+    assert_eq!(stderr(&continued), "failure\n");
+}
+
+#[test]
 fn failed_commands_preserve_output_and_stop_unless_keep_going_is_requested() {
     let workspace = Workspace::new();
     workspace.repository(

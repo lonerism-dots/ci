@@ -78,7 +78,7 @@ The optional fields are:
 - `filter` enables test filtering. CI passes the filter as the first positional argument.
 - `profiles` defines alternative commands for a build. Select one with `cargo ci -Bp release shell/plugin`.
 
-A command succeeds when it exits with status zero. CI shows the result and elapsed time, and prints the command's output if it fails. Use `-v` to see output as it is produced.
+A command succeeds when it exits with status zero. Checks and tests show the result and elapsed time, and print the command's output on failure. Builds show each target and stream the build command's output directly. Use `-v` to display the command itself and stream output for checks and tests.
 
 ## On GitHub
 
