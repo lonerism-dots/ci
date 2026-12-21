@@ -3,7 +3,8 @@ repositories = [
     "shell",
     "cli",
     "dotfiles",
-    "extensions",
+    "official-extensions",
     "packages",
     "ci",
+    ".github",
 ]
