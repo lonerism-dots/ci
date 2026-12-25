@@ -1,29 +1,34 @@
-version = 1
+version = 2
 
-[checks.format]
+[rust-format]
 description = "Check Rust formatting"
-workflow = "format"
 command = "cargo fmt --all -- --check"
-paths = [
-    "**/*.rs",
-    "Cargo.toml",
-    ".github/workflows/ci.yml",
-    ".github/workflows/format.yml",
-]
+paths = ["**/*.rs", "Cargo.toml", ".github/workflows/ci.yml"]
 
-[checks.rust]
+[rust-lint]
 description = "Check Rust code"
 command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
-paths = [
-    "**/*.rs",
-    "Cargo.toml",
-    "Cargo.lock",
-    ".cargo/**",
-    ".github/workflows/ci.yml",
-    ".github/workflows/lint.yml",
-]
+paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", ".cargo/**", ".github/workflows/ci.yml"]
 
-[checks.workflows]
+[rust-test]
+description = "Run Rust tests"
+command = 'cargo test --locked -- "$@"'
+paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", "config.toml", ".cargo/**", ".github/workflows/ci.yml"]
+filter = true
+
+[rust-build]
+description = "Build the CI tool"
+command = "cargo build --locked"
+paths = ["**/*.rs", "Cargo.toml", "Cargo.lock", ".cargo/**", ".github/workflows/ci.yml"]
+stream = true
+
+[rust-release]
+description = "Build the optimized CI tool"
+command = "cargo build --locked --release"
+stream = true
+manual = true
+
+[workflows-lint]
 description = "Check GitHub workflows"
 # #Hack actionlint 1.7.12 lacks the reusable-workflow identity properties.
 command = '''
@@ -35,32 +40,3 @@ fi
 "${lint[@]}" -ignore 'property "workflow_(repository|sha)" is not defined in object type'
 '''
 paths = [".github/workflows/**", ".github/actions/**"]
-
-[tests.rust]
-description = "Run Rust tests"
-command = 'cargo test --locked -- "$@"'
-filter = true
-paths = [
-    "**/*.rs",
-    "Cargo.toml",
-    "Cargo.lock",
-    "config.toml",
-    ".cargo/**",
-    ".github/workflows/ci.yml",
-    ".github/workflows/test.yml",
-]
-
-[builds.ci]
-description = "Build the CI tool"
-command = "cargo build --locked"
-paths = [
-    "**/*.rs",
-    "Cargo.toml",
-    "Cargo.lock",
-    ".cargo/**",
-    ".github/workflows/ci.yml",
-    ".github/workflows/build.yml",
-]
-
-[builds.ci.profiles.release]
-command = "cargo build --locked --release"

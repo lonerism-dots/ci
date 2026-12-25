@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -5,11 +6,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::config::Config;
+use crate::manifest::{self, Action};
+
+/// The directory that holds the CI repository and the ones beside it.
+pub struct Workspace {
+    /// Every name in config.toml, whether or not the repository is there.
+    names: Vec<String>,
+    pub repositories: Vec<Repository>,
+}
 
 pub struct Repository {
     pub name: String,
     pub root: PathBuf,
     local_git_env: Vec<String>,
+    actions: OnceCell<Vec<Action>>,
 }
 
 fn local_git_environment() -> Result<Vec<String>, String> {
@@ -71,52 +81,74 @@ fn git_root(path: &Path, local_git_env: &[String]) -> Result<Option<PathBuf>, St
         .map_err(|error| format!("cannot resolve {}: {error}", root.display()))
 }
 
-pub fn discover() -> Result<Vec<Repository>, String> {
-    let current = std::env::current_dir()
-        .map_err(|error| format!("cannot determine current directory: {error}"))?;
-    let local_git_env = local_git_environment()?;
-    let root = git_root(&current, &local_git_env)?.ok_or("run cargo ci from the CI repository")?;
-    let config = Config::load(&root)?;
-    let workspace = root
-        .parent()
-        .ok_or("CI repository has no parent directory")?;
-    let mut repositories = Vec::new();
-    for name in config.repositories {
-        let path = workspace.join(&name);
-        if !path.is_dir() {
-            continue;
-        }
-        let canonical = path
-            .canonicalize()
-            .map_err(|error| format!("cannot resolve {}: {error}", path.display()))?;
-        if canonical != path || git_root(&path, &local_git_env)?.as_ref() != Some(&canonical) {
-            continue;
-        }
-        let manifest = path.join(".ci/manifest.toml");
-        match fs::symlink_metadata(&manifest) {
-            Ok(metadata) if metadata.is_file() => {}
-            Ok(_) => return Err(format!("{} must be a regular file", manifest.display())),
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(format!("cannot inspect {}: {error}", manifest.display()));
+impl Workspace {
+    pub fn discover() -> Result<Self, String> {
+        let current = std::env::current_dir()
+            .map_err(|error| format!("cannot determine current directory: {error}"))?;
+        let local_git_env = local_git_environment()?;
+        let root =
+            git_root(&current, &local_git_env)?.ok_or("run cargo ci from the CI repository")?;
+        let config = Config::load(&root)?;
+        let workspace = root
+            .parent()
+            .ok_or("CI repository has no parent directory")?;
+        let mut repositories = Vec::new();
+        for name in &config.repositories {
+            let path = workspace.join(name);
+            if !path.is_dir() {
+                continue;
             }
+            let canonical = path
+                .canonicalize()
+                .map_err(|error| format!("cannot resolve {}: {error}", path.display()))?;
+            if canonical != path || git_root(&path, &local_git_env)?.as_ref() != Some(&canonical) {
+                continue;
+            }
+            let manifest = path.join(".ci/manifest.toml");
+            match fs::symlink_metadata(&manifest) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Err(format!("{} must be a regular file", manifest.display())),
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!("cannot inspect {}: {error}", manifest.display()));
+                }
+            }
+            let resolved = manifest
+                .canonicalize()
+                .map_err(|error| format!("cannot resolve {}: {error}", manifest.display()))?;
+            if resolved != manifest {
+                return Err(format!(
+                    "{} must not resolve through a symbolic link",
+                    manifest.display()
+                ));
+            }
+            repositories.push(Repository {
+                name: name.clone(),
+                root: canonical,
+                local_git_env: local_git_env.clone(),
+                actions: OnceCell::new(),
+            });
         }
-        let resolved = manifest
-            .canonicalize()
-            .map_err(|error| format!("cannot resolve {}: {error}", manifest.display()))?;
-        if resolved != manifest {
-            return Err(format!(
-                "{} must not resolve through a symbolic link",
-                manifest.display()
-            ));
-        }
-        repositories.push(Repository {
-            name,
-            root: canonical,
-            local_git_env: local_git_env.clone(),
-        });
+        Ok(Self {
+            names: config.repositories,
+            repositories,
+        })
     }
-    Ok(repositories)
+
+    pub fn repository(&self, name: &str) -> Option<&Repository> {
+        self.repositories
+            .iter()
+            .find(|repository| repository.name == name)
+    }
+
+    /// The actions of a repository, read from its manifest on first use.
+    pub fn actions<'a>(&self, repository: &'a Repository) -> Result<&'a [Action], String> {
+        if let Some(actions) = repository.actions.get() {
+            return Ok(actions);
+        }
+        let actions = manifest::load(&repository.root, &self.names)?;
+        Ok(repository.actions.get_or_init(|| actions))
+    }
 }
 
 impl Repository {

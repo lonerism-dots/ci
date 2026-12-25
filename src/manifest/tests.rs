@@ -1,68 +1,94 @@
-use std::fs;
+use super::{Action, parse};
 
-use super::{Manifest, path_rules};
+fn load(text: &str) -> Result<Vec<Action>, String> {
+    parse(&format!("version = 2\n{text}"), &["shell".into()])
+}
 
-fn load(text: &str) -> Result<Manifest, String> {
-    let directory = tempfile::tempdir().unwrap();
-    let ci = directory.path().join(".ci");
-    fs::create_dir(&ci).unwrap();
-    fs::write(ci.join("manifest.toml"), text).unwrap();
-    Manifest::load(directory.path())
+fn error(text: &str) -> String {
+    load(text).err().expect("expected an error")
 }
 
 #[test]
-fn unsupported_versions_are_rejected() {
-    let manifest = load("version = 2\n[checks.bad]\ncommand = \"true\"\n");
-    assert!(
-        manifest
-            .err()
-            .unwrap()
-            .contains("unsupported manifest version 2")
+fn other_versions_are_rejected() {
+    let result = parse("version = 1\n[lint]\ncommand = \"true\"\n", &[]);
+    assert_eq!(result.err().unwrap(), "unsupported manifest version 1");
+    let result = parse("[lint]\ncommand = \"true\"\n", &[]);
+    assert_eq!(result.err().unwrap(), "version must be an integer");
+}
+
+#[test]
+fn actions_keep_the_manifest_order() {
+    let actions = load(
+        "[verify]\ncommand = \"true\"\n[build]\ncommand = \"true\"\n[lint]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    let names: Vec<_> = actions.iter().map(|action| action.name.as_str()).collect();
+    assert_eq!(names, ["verify", "build", "lint"]);
+}
+
+#[test]
+fn names_are_letters_digits_dashes_and_underscores() {
+    for name in ["rust-test", "qml_tree", "test2"] {
+        assert!(load(&format!("[{name}]\ncommand = \"true\"\n")).is_ok());
+    }
+    for name in ["-test", "", "rust test", "rust/test", "plugin.@release"] {
+        let error = error(&format!("[\"{name}\"]\ncommand = \"true\"\n"));
+        assert!(error.starts_with(&format!("invalid action name '{name}'")));
+    }
+}
+
+#[test]
+fn repository_names_are_taken() {
+    assert_eq!(
+        error("[shell]\ncommand = \"true\"\n"),
+        "action name 'shell' is the name of a repository"
     );
 }
 
 #[test]
-fn unknown_fields_are_rejected() {
-    let manifest = load("version = 1\n[checks.bad]\ncommand = \"true\"\nunknown = true\n");
-    assert!(manifest.err().unwrap().contains("unknown field"));
+fn mistakes_name_the_action() {
+    let unknown = error("[lint]\ncommand = \"true\"\nunknown = true\n");
+    assert!(unknown.starts_with("lint: unknown field `unknown`"));
+    assert!(error("[lint]\nfilter = true\n").starts_with("lint: missing field `command`"));
+    assert_eq!(error("[lint]\ncommand = \" \"\n"), "lint: command is empty");
+    assert!(error("[rust.lint]\ncommand = \"true\"\n").starts_with("rust: unknown field `lint`"));
+    assert_eq!(error(""), "manifest contains no actions");
 }
 
 #[test]
-fn unknown_workflows_are_rejected() {
-    let manifest = load("version = 1\n[checks.bad]\ncommand = \"true\"\nworkflow = \"unknown\"\n");
-    assert!(manifest.err().unwrap().contains("unknown variant"));
+fn invalid_paths_are_rejected() {
+    for pattern in ["../src/**", "/src/**", "src//file", "!", "src/["] {
+        let error = error(&format!(
+            "[lint]\ncommand = \"true\"\npaths = [\"{pattern}\"]\n"
+        ));
+        assert!(error.contains("path pattern"), "{error}");
+    }
+    for paths in ["[]", "[\"!src/**\"]"] {
+        let error = error(&format!("[lint]\ncommand = \"true\"\npaths = {paths}\n"));
+        assert_eq!(error, "lint: paths needs at least one pattern without '!'");
+    }
 }
 
 #[test]
-fn invalid_globs_are_rejected() {
-    let manifest = load("version = 1\n[checks.bad]\ncommand = \"true\"\npaths = [\"[\"]\n");
-    assert!(manifest.err().unwrap().contains("invalid path pattern"));
-}
-
-#[test]
-fn parent_directory_patterns_are_rejected() {
-    let result = path_rules(&["../src/**".into()]);
-    assert!(
-        result
-            .err()
-            .unwrap()
-            .contains("invalid relative path pattern")
-    );
-}
-
-#[test]
-fn relative_patterns_apply_in_declared_order() {
-    let manifest = load(
+fn the_last_matching_path_decides() {
+    let actions = load(
         r#"
-version = 1
-[checks.qml]
+[qml-lint]
 command = "true"
 paths = ["./src/**", "!./src/generated/**", "src/generated/keep.qml"]
 "#,
     )
     .unwrap();
-    let target = &manifest.checks["qml"];
-    assert!(target.affected(&["src/main.qml".into()]).unwrap());
-    assert!(!target.affected(&["src/generated/skip.qml".into()]).unwrap());
-    assert!(target.affected(&["src/generated/keep.qml".into()]).unwrap());
+    let affected = |path: &str| actions[0].affected(&[path.into()]);
+    assert!(affected("src/main.qml"));
+    assert!(!affected("src/generated/skip.qml"));
+    assert!(affected("src/generated/keep.qml"));
+    assert!(!affected("README.md"));
+    assert!(affected(".ci/manifest.toml"));
+}
+
+#[test]
+fn an_action_without_paths_is_always_affected() {
+    let actions = load("[lint]\ncommand = \"true\"\n").unwrap();
+    assert!(actions[0].affected(&["README.md".into()]));
 }

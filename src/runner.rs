@@ -2,179 +2,85 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::fs::FileExt;
 use std::process::Stdio;
-use std::time::{Duration, Instant};
 
-use crate::cli::{Operation, Options};
-use crate::output::{self, Outcome, Status};
+use crate::cli::{Flag, Options};
+use crate::output;
 use crate::selection::Selected;
 
-struct Run {
-    success: bool,
-    log: Option<CapturedLog>,
-}
-
-struct CapturedLog {
-    file: File,
-    length: u64,
-}
-
-impl CapturedLog {
-    fn print(&self) -> io::Result<()> {
-        let mut buffer = [0; 8192];
-        let mut offset = 0;
-        let mut last = None;
-        let mut stderr = io::stderr().lock();
-        while offset < self.length {
-            let remaining = (self.length - offset).min(buffer.len() as u64) as usize;
-            let count = self.file.read_at(&mut buffer[..remaining], offset)?;
-            if count == 0 {
-                break;
-            }
-            stderr.write_all(&buffer[..count])?;
-            offset += count as u64;
-            last = Some(buffer[count - 1]);
-        }
-        if last.is_some_and(|byte| byte != b'\n') {
-            stderr.write_all(b"\n")?;
-        }
-        stderr.flush()
+/// Runs the actions in order and returns whether all of them succeeded.
+pub fn run(selected: &[Selected<'_>], options: &Options) -> Result<bool, String> {
+    if options.has(Flag::Filter)
+        && let Some(item) = selected.iter().find(|item| !item.action.filter)
+    {
+        return Err(format!("{} does not accept a filter", item.label()));
     }
-}
-
-fn execute(target: &Selected<'_>, options: &Options) -> Result<Run, String> {
-    let mut command = target.repository.command("bash");
-    command
-        .args(["-euo", "pipefail", "-c", &target.command, "ci"])
-        .args(options.filter.as_deref())
-        .stdin(Stdio::null());
-
-    if options.verbose {
-        println!("{}", target.command);
-        io::stdout()
-            .flush()
-            .map_err(|error| format!("cannot write command: {error}"))?;
-    }
-    if target.operation == Operation::Build || options.verbose {
-        let status = command
-            .status()
-            .map_err(|error| format!("cannot execute {}: {error}", target.qualified()))?;
-        return Ok(Run {
-            success: status.success(),
-            log: None,
-        });
+    let total = selected.len();
+    if total == 0 {
+        println!(" there is nothing to do");
+        return Ok(true);
     }
 
-    let file =
-        tempfile::tempfile().map_err(|error| format!("cannot create command log: {error}"))?;
-    command
-        .stdout(file.try_clone().map_err(|error| error.to_string())?)
-        .stderr(file.try_clone().map_err(|error| error.to_string())?);
-    let status = command
-        .status()
-        .map_err(|error| format!("cannot execute {}: {error}", target.qualified()))?;
-    drop(command);
-    let success = status.success();
-    // Background children may keep writing after the target has exited.
-    let log = if success {
-        None
-    } else {
-        let length = file.metadata().map_err(|error| error.to_string())?.len();
-        Some(CapturedLog { file, length })
-    };
-    Ok(Run { success, log })
-}
-
-pub fn run(operation: Operation, targets: &[Selected<'_>], options: &Options) -> bool {
-    if targets.is_empty() {
-        println!("no {} to run", operation.plural());
-        return true;
-    }
-
-    let start = Instant::now();
-    let width = targets
-        .iter()
-        .map(|target| target.qualified().chars().count())
-        .max()
-        .unwrap_or(0);
-    let mut outcomes = Vec::with_capacity(targets.len());
-    let building = operation == Operation::Build;
-    if building {
-        let category = if targets.len() == 1 {
-            "target"
-        } else {
-            "targets"
-        };
-        println!(":: Building {} {category}...", targets.len());
-    } else {
-        let category = if targets.len() == 1 {
-            operation.names().1
-        } else {
-            operation.plural()
-        };
-        println!(":: Running {} {category}...", targets.len());
-    }
-    for (index, target) in targets.iter().enumerate() {
-        let name = target.qualified();
-        if outcomes
-            .last()
-            .is_some_and(|result: &Outcome| result.status != Status::Passed)
-            && !options.keep_going
-        {
-            outcomes.push(Outcome {
-                name,
-                status: Status::NotRun,
-                elapsed: Duration::ZERO,
-            });
+    let noun = if total == 1 { "action" } else { "actions" };
+    println!(":: Running {total} {noun}...");
+    let width = total.to_string().len();
+    let mut failed = Vec::new();
+    for (index, item) in selected.iter().enumerate() {
+        println!("({:>width$}/{total}) {}", index + 1, item.label());
+        if execute(item, options)? {
             continue;
         }
-        if building {
-            println!("({}/{}) {name}", index + 1, targets.len());
-        } else {
-            print!("({}/{}) {name:<width$}  ", index + 1, targets.len());
-            if options.verbose {
-                println!();
-            }
+        output::error(format_args!("{} failed", item.label()));
+        failed.push(item.label());
+        if !options.has(Flag::KeepGoing) {
+            break;
         }
-        if let Err(error) = io::stdout().flush() {
-            eprintln!("error: cannot write progress: {error}");
-            return false;
-        }
-        let started = Instant::now();
-        let result = execute(target, options);
-        let status = if result.as_ref().is_ok_and(|run| run.success) {
-            Status::Passed
-        } else {
-            Status::Failed
-        };
-        if !building {
-            println!("{}", status.label());
-            if let Err(error) = io::stdout().flush() {
-                eprintln!("error: cannot write result: {error}");
-                return false;
-            }
-        }
-        match result {
-            Ok(run) => {
-                if let Some(log) = run.log
-                    && let Err(error) = log.print()
-                {
-                    eprintln!("error: cannot write log: {error}");
-                    return false;
-                }
-            }
-            Err(error) => eprintln!("error: {error}"),
-        }
-        outcomes.push(Outcome {
-            name,
-            status,
-            elapsed: started.elapsed(),
-        });
+    }
+    if failed.len() > 1 {
+        output::error(format_args!(
+            "{} actions failed: {}",
+            failed.len(),
+            failed.join(", ")
+        ));
+    }
+    Ok(failed.is_empty())
+}
+
+/// Runs one action. Its output is shown as it comes for a streaming action
+/// and with `--verbose`, otherwise only after a failure.
+fn execute(item: &Selected<'_>, options: &Options) -> Result<bool, String> {
+    let failure = |error: io::Error| format!("cannot run {}: {error}", item.label());
+    let action = item.action;
+    let mut command = item.repository.command("bash");
+    command
+        .args(["-euo", "pipefail", "-c", &action.command, "ci"])
+        .args(options.value(Flag::Filter))
+        .stdin(Stdio::null());
+
+    if options.has(Flag::Verbose) {
+        println!("{}", action.command.trim());
+    }
+    if action.stream || options.has(Flag::Verbose) {
+        return Ok(command.status().map_err(failure)?.success());
     }
 
-    if !building {
-        output::summary(&outcomes, start.elapsed());
+    let log = tempfile::tempfile().map_err(failure)?;
+    command
+        .stdout(log.try_clone().map_err(failure)?)
+        .stderr(log.try_clone().map_err(failure)?);
+    let success = command.status().map_err(failure)?.success();
+    if !success {
+        print_log(&log).map_err(failure)?;
     }
-    outcomes
-        .iter()
-        .all(|result| result.status == Status::Passed)
+    Ok(success)
+}
+
+fn print_log(log: &File) -> io::Result<()> {
+    // Processes the action left behind share the file's position and may
+    // still write, so the log is read by offset and up to its current end.
+    let mut content = vec![0; log.metadata()?.len() as usize];
+    log.read_exact_at(&mut content, 0)?;
+    if content.last().is_some_and(|byte| *byte != b'\n') {
+        content.push(b'\n');
+    }
+    io::stderr().write_all(&content)
 }

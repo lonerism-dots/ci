@@ -1,12 +1,11 @@
 name: CI
 
 on:
+  push:
+    branches: [master, "release/**"]
+  pull_request:
   workflow_call:
     inputs:
-      workflow:
-        description: Workflow group to run (all, format, lint, test or build)
-        type: string
-        default: all
       dockerfile:
         description: Dockerfile relative to the component repository
         type: string
@@ -20,11 +19,11 @@ env:
 
 jobs:
   plan:
-    name: Select targets
+    name: Select actions
     runs-on: ubuntu-latest
     outputs:
-      matrix: ${{ steps.targets.outputs.matrix }}
-      has_targets: ${{ steps.targets.outputs.has_targets }}
+      matrix: ${{ steps.actions.outputs.matrix }}
+      has_actions: ${{ steps.actions.outputs.has_actions }}
     steps:
       - name: Checkout CI
         uses: actions/checkout@v7
@@ -46,34 +45,26 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install 1.99.0 --profile minimal
 
-      - name: Select targets
-        id: targets
+      - name: Select actions
+        id: actions
         working-directory: ci
         env:
           REPOSITORY: ${{ github.event.repository.name }}
           EVENT: ${{ github.event_name }}
-          WORKFLOW: ${{ inputs.workflow }}
         run: |
-          case "$WORKFLOW" in
-              all|format|lint|test|build) ;;
-              *) echo "::error::Unknown workflow group: $WORKFLOW"; exit 1 ;;
-          esac
           if [[ "$EVENT" == pull_request ]]; then
               matrix="$(cargo ci -Qd --base HEAD^1 --json "$REPOSITORY")"
           else
               matrix="$(cargo ci -Q --json "$REPOSITORY")"
           fi
-          matrix="$(jq -c --arg workflow "$WORKFLOW" '
-              .include |= map(select(.workflow != "local" and
-                  ($workflow == "all" or .workflow == $workflow)))
-          ' <<< "$matrix")"
+          matrix="$(jq -c '.include |= map(select(.manual | not))' <<< "$matrix")"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "has_targets=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
+          echo "has_actions=$(jq -r '.include | length > 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
 
   run:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.action }}
     needs: plan
-    if: needs.plan.outputs.has_targets == 'true'
+    if: needs.plan.outputs.has_actions == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -98,27 +89,25 @@ jobs:
         if: inputs.dockerfile == ''
         run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt --component clippy
 
-      - name: Run target
+      - name: Run action
         if: inputs.dockerfile == ''
         working-directory: ci
         env:
-          OPERATION: ${{ matrix.operation }}
           TARGET: ${{ matrix.target }}
-        run: cargo ci "$OPERATION" -v "$TARGET"
+        run: cargo ci -Rv "$TARGET"
 
-      - name: Run target in component environment
+      - name: Run action in component environment
         if: inputs.dockerfile != ''
         env:
           REPOSITORY: ${{ github.event.repository.name }}
           DOCKERFILE: ${{ inputs.dockerfile }}
-          OPERATION: ${{ matrix.operation }}
           TARGET: ${{ matrix.target }}
         run: |
           file="$REPOSITORY/$DOCKERFILE"
           docker build --file "$file" --tag component-ci "$(dirname "$file")"
           docker run --rm --volume "$GITHUB_WORKSPACE:/workspace" \
               --workdir /workspace/ci --env GITHUB_ACTIONS=true \
-              component-ci cargo ci "$OPERATION" -v "$TARGET"
+              component-ci cargo ci -Rv "$TARGET"
 
   result:
     name: CI result
@@ -130,14 +119,14 @@ jobs:
       - name: Verify the results
         env:
           PLAN: ${{ needs.plan.result }}
-          HAS_TARGETS: ${{ needs.plan.outputs.has_targets }}
+          HAS_ACTIONS: ${{ needs.plan.outputs.has_actions }}
           RUN: ${{ needs.run.result }}
         run: |
           if [[ "$PLAN" != success ]]; then
-              echo "::error::Selecting targets failed."
+              echo "::error::Selecting actions failed."
               exit 1
           fi
-          if [[ "$HAS_TARGETS/$RUN" != true/success && "$HAS_TARGETS/$RUN" != false/skipped ]]; then
-              echo "::error::The selected targets did not succeed."
+          if [[ "$HAS_ACTIONS/$RUN" != true/success && "$HAS_ACTIONS/$RUN" != false/skipped ]]; then
+              echo "::error::The selected actions did not succeed."
               exit 1
           fi

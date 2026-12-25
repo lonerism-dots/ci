@@ -4,7 +4,6 @@ repositories = [
     "cli",
     "dotfiles",
     "official-extensions",
-    "packages",
     "ci",
     ".github",
 ]
