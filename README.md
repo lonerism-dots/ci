@@ -32,7 +32,7 @@ cargo ci -R rust-test          # run it in every repository that has it
 cargo ci -Rd shell             # run only what your changes affect
 ```
 
-CI uses the working trees on your machine, so you can run it before committing a change. `cargo ci -h` lists the operations and `cargo ci -Rh` the options of one.
+CI uses the working trees on your machine, so you can run it before committing a change. `cargo ci -h` lists the operations and `cargo ci -Rh` the options of one. The manual page has the rest: `man man/cargo-ci.1`.
 
 ## Manifest
 

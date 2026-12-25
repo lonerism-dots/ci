@@ -1,0 +1,94 @@
+.TH CARGO\-CI 1 "" "Lonerism CI" "Lonerism CI Manual"
+.SH NAME
+cargo\-ci \- run the actions of Lonerism repositories
+.SH SYNOPSIS
+\fIcargo ci\fR <operation> [options] [targets]
+.SH DESCRIPTION
+Lonerism CI runs actions: commands a repository declares in its manifest, such
+as checks, tests and builds. It gives every repository the same way to list and
+run them, on a developer's machine and on GitHub. What an action does is up to
+its repository.
+.PP
+Invoking \fBcargo ci\fR involves specifying an operation with any potential
+options and targets to operate on. It works from the CI repository and finds
+the other repositories in the directory beside it.
+.SH TARGETS
+A target takes one of three forms:
+.TP
+\fIrepository\fR
+All actions of the repository, except manual ones.
+.TP
+\fIrepository\fR/\fIaction\fR
+One action of one repository.
+.TP
+\fIaction\fR
+The action in every repository that has it.
+.PP
+Without targets, an operation covers every available repository.
+.SH OPERATIONS
+.TP
+.BR \-Q ", " \-\-query
+List actions. Manual actions are listed too, and marked.
+See Query Options below.
+.TP
+.BR \-R ", " \-\-run
+Run actions in the order of their manifest. The first failure ends the run.
+See Run Options below.
+.TP
+.BR \-V ", " \-\-version
+Display version and exit.
+.TP
+.BR \-h ", " \-\-help
+Display syntax for the given operation. If no operation was supplied, then the
+general syntax is shown.
+.SH "OPTIONS (APPLY TO -Q AND -R)"
+.TP
+.BR \-d ", " \-\-changed
+Restrict the operation to actions affected by changes in the working tree,
+untracked files included. The \fIpaths\fR of an action decide what affects it.
+.TP
+\fB\-\-base\fR <\fIrev\fR>
+Compare the working tree against a revision instead of the last commit.
+Requires \fB\-\-changed\fR.
+.SH "QUERY OPTIONS (APPLY TO -Q)"
+.TP
+.BR \-i ", " \-\-info
+Display the information the manifest gives about each action.
+.TP
+.B \-\-json
+Print the actions as a job matrix for GitHub Actions.
+.SH "RUN OPTIONS (APPLY TO -R)"
+.TP
+\fB\-f\fR, \fB\-\-filter\fR <\fItext\fR>
+Pass a filter to the action's command, for example the name of a test. Every
+selected action has to accept one.
+.TP
+.BR \-k ", " \-\-keep\-going
+Continue with the next action after a failure.
+.TP
+.BR \-v ", " \-\-verbose
+Show each command before it runs, and its output as it comes. Otherwise an
+action's output appears only after a failure, unless the action streams it.
+.SH "EXIT STATUS"
+0 if every action succeeded, 1 if an action failed or the command line, the
+configuration or a manifest has an error.
+.SH FILES
+.TP
+.I config.toml
+The names of the repositories CI may use.
+.TP
+.I .ci/manifest.toml
+The actions of a repository. README.md describes its fields.
+.SH EXAMPLES
+.TP
+cargo ci \-Q shell
+List the actions of the shell repository.
+.TP
+cargo ci \-Rd
+Run everything the uncommitted changes affect.
+.TP
+cargo ci \-Rk workflows\-lint
+Check the workflows of every repository, going on after a failure.
+.TP
+cargo ci \-Rf config shell/rust\-test
+Run the Rust tests of the shell with "config" in their name.
