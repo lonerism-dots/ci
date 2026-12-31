@@ -1,7 +1,7 @@
 repositories = [
     "lonerism",
     "shell",
-    "cli",
+    "lonectl",
     "dotfiles",
     "official-extensions",
     "ci",
